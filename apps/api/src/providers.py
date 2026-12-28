@@ -11,6 +11,8 @@ Adding a service = adding one Provider to PROVIDERS (and a test).
 from __future__ import annotations
 
 import re
+import threading
+import time
 import typing
 from dataclasses import dataclass
 from functools import lru_cache
@@ -22,7 +24,7 @@ import requests
 from fastapi import HTTPException
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
-from src import util
+from src import config, util
 
 # Some services answer oEmbed requests from scripts only with a browser-like
 # User-Agent; identify ourselves honestly while looking like one.
@@ -57,6 +59,10 @@ def _check(res: requests.Response, provider: "Provider", ref: str) -> None:
     if res.status_code in REFUSED_STATUSES or res.status_code >= 500:
         raise UpstreamError(provider, res.status_code)
     res.raise_for_status()
+
+
+def _setting(name: str) -> str:
+    return (getattr(config.settings, name, "") or "").strip()
 
 
 class VideoNotFound(HTTPException):
@@ -279,6 +285,114 @@ PROVIDERS += (
         color=(24, 119, 242),
         fetch=_facebook,
         id_pattern=r"\d{8,20}",
+    ),
+)
+
+# --- Twitch ------------------------------------------------------------------------
+
+_tokens: typing.Dict[str, typing.Tuple[str, float]] = {}
+_tokens_lock = threading.Lock()
+
+
+def _post(url: str, **kwargs) -> requests.Response:
+    return util._session.post(url, timeout=util.REQUEST_TIMEOUT_SECONDS, **kwargs)
+
+
+def _app_token(provider: Provider, fetch: typing.Callable[[], requests.Response], refresh: bool = False) -> str:
+    """A cached client-credentials token, fetched again shortly before it expires."""
+    with _tokens_lock:
+        cached = _tokens.get(provider.key)
+        if cached and not refresh and cached[1] > time.time() + 60:
+            return cached[0]
+        res = fetch()
+        if res.status_code >= 400:
+            # Wrong client ID/secret, or the service refusing us
+            raise UpstreamError(provider, res.status_code)
+        body = res.json()
+        token = body["access_token"]
+        _tokens[provider.key] = (token, time.time() + float(body.get("expires_in", 3600)))
+        return token
+
+
+def _twitch_has_keys() -> bool:
+    return bool(_setting("twitch_client_id") and _setting("twitch_client_secret"))
+
+
+def _twitch_token(provider: Provider, refresh: bool = False) -> str:
+    return _app_token(
+        provider,
+        lambda: _post(
+            "https://id.twitch.tv/oauth2/token",
+            data={
+                "client_id": _setting("twitch_client_id"),
+                "client_secret": _setting("twitch_client_secret"),
+                "grant_type": "client_credentials",
+            },
+        ),
+        refresh,
+    )
+
+
+def _twitch_api(provider: Provider, ref: str) -> Image.Image:
+    kind, _, ident = ref.partition("/")  # "clip/<slug>" or "video/<id>"
+    url = f"https://api.twitch.tv/helix/{'clips' if kind == 'clip' else 'videos'}?id={quote(ident, safe='')}"
+    for attempt in range(2):
+        headers = {
+            "Client-Id": _setting("twitch_client_id"),
+            "Authorization": f"Bearer {_twitch_token(provider, refresh=attempt > 0)}",
+        }
+        res = _get(url, headers=headers)
+        if res.status_code != 401:
+            break
+    _check(res, provider, ref)
+    items = res.json().get("data") or []
+    # Videos have a templated URL; it's empty while a video is still processing
+    thumbnail_url = (items[0].get("thumbnail_url") if items else "") or ""
+    if not thumbnail_url:
+        raise VideoNotFound(provider, ref)
+    return _image(provider, ref, thumbnail_url.replace("%{width}", "1280").replace("%{height}", "720"))
+
+
+# Twitch makes a page's link preview the first time someone asks for it. Until
+# it's ready, a few seconds later, and for videos that don't exist, the preview
+# image is Twitch's own logo.
+_TWITCH_PLACEHOLDERS = ("/ttv-static-metadata/", "/_404/")
+_TWITCH_PREVIEW_WAITS = (0, 1.5, 2.5)
+
+
+def _twitch_preview(provider: Provider, ref: str) -> Image.Image:
+    kind, _, ident = ref.partition("/")
+    page_url = f"https://clips.twitch.tv/{ident}" if kind == "clip" else f"https://www.twitch.tv/videos/{ident}"
+    for wait in _TWITCH_PREVIEW_WAITS:
+        time.sleep(wait)
+        image_url = page_preview_url(provider, ref, page_url, lambda url: url.rstrip("/") == page_url)
+        if image_url and not any(part in image_url for part in _TWITCH_PLACEHOLDERS):
+            # Past broadcasts link a 640x360 frame, which also exists in 720p
+            try:
+                return _image(provider, ref, image_url.replace("-640x360.", "-1280x720."))
+            except HTTPException:
+                return _image(provider, ref, image_url)
+    raise VideoNotFound(provider, ref)
+
+
+def _twitch(provider: Provider, ref: str) -> Image.Image:
+    return _twitch_api(provider, ref) if _twitch_has_keys() else _twitch_preview(provider, ref)
+
+
+PROVIDERS += (
+    Provider(
+        key="twitch",
+        name="Twitch",
+        patterns=(
+            re.compile(r"^(?:https?://)?clips\.twitch\.tv/(?:embed\?(?:[^#]*&)?clip=)?(?!embed(?:[/?#]|$))(?P<clip>[\w-]{5,100})(?=[/?#&]|$)", re.I),
+            re.compile(r"^(?:https?://)?(?:www\.|m\.)?twitch\.tv/[\w]+/clip/(?P<clip>[\w-]{5,100})(?=[/?#]|$)", re.I),
+            re.compile(r"^(?:https?://)?(?:www\.|m\.)?twitch\.tv/videos/(?P<video>\d{6,15})(?=[/?#]|$)", re.I),
+        ),
+        color=(145, 70, 255),
+        fetch=_twitch,
+        ref=lambda m: f"clip/{m.group('clip')}" if m.groupdict().get("clip") else f"video/{m.group('video')}",
+        # Clips and videos share one service, so Twitch goes through /url
+        id_route=False,
     ),
 )
 

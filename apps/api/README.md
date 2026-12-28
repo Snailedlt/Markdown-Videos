@@ -57,6 +57,9 @@
 | Dailymotion | `/dailymotion/{video_id}` | IDs start with `x` (`dailymotion.com/video/x7tgad0`, `dai.ly/x7tgad0`) |
 | Streamable | `/streamable/{video_id}` | `streamable.com/ID` |
 | Facebook | `/facebook/{video_id}` | Public videos and reels. Short share links (`fb.watch`, `/share/…`) don't contain the ID |
+| Twitch | `/url?url={twitch_link}` | Clips and past broadcasts (not live streams). The first request for a video can take a few seconds |
+
+**Twitch** works without credentials, through the preview image of its pages. For faster first requests, register an app at [dev.twitch.tv/console/apps](https://dev.twitch.tv/console/apps) (any OAuth redirect URL, e.g. `http://localhost`) and set `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET`. The API then asks Twitch's official API, and fetches and caches the access token itself.
 
 Every service also works through `/url?url={link}`. Thumbnails from the newer services (everything except YouTube and Vimeo) keep their shape: frames with a different aspect ratio, such as vertical videos, sit on a blurred copy of themselves instead of being stretched.
 

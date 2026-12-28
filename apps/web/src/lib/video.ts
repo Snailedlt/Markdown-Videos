@@ -5,7 +5,8 @@ export type Provider =
   | 'loom'
   | 'dailymotion'
   | 'streamable'
-  | 'facebook';
+  | 'facebook'
+  | 'twitch';
 
 export type ParsedVideo = {
   provider: Provider;
@@ -85,6 +86,22 @@ const RULES: Rule[] = [
     provider: 'facebook',
     re: /^(?:https?:\/\/)?(?:www\.|m\.|web\.)?facebook\.com\/(?:[\w.-]+\/videos\/(?:[\w.-]+\/)?|watch\/?\?(?:[^#]*&)?v=|reel\/|video\.php\?(?:[^#]*&)?v=)(\d{8,20})(?=[/?#&]|$)/i,
     link: (id) => `https://www.facebook.com/watch/?v=${id}`,
+  },
+  // Twitch clips and videos share one service, so they go through /url
+  ...[
+    /^(?:https?:\/\/)?clips\.twitch\.tv\/(?:embed\?(?:[^#]*&)?clip=)?(?!embed(?:[/?#]|$))([\w-]{5,100})(?=[/?#&]|$)/i,
+    /^(?:https?:\/\/)?(?:www\.|m\.)?twitch\.tv\/\w+\/clip\/([\w-]{5,100})(?=[/?#]|$)/i,
+  ].map(
+    (re): Rule => ({
+      provider: 'twitch',
+      re,
+      video: (m) => ({ id: m[1], watchUrl: `https://clips.twitch.tv/${m[1]}`, viaUrl: true }),
+    })
+  ),
+  {
+    provider: 'twitch',
+    re: /^(?:https?:\/\/)?(?:www\.|m\.)?twitch\.tv\/videos\/(\d{6,15})(?=[/?#]|$)/i,
+    video: (m) => ({ id: m[1], watchUrl: `https://www.twitch.tv/videos/${m[1]}`, viaUrl: true }),
   },
 ];
 
@@ -172,6 +189,7 @@ export const PROVIDER_LABEL: Record<Provider, string> = {
   dailymotion: 'Dailymotion',
   streamable: 'Streamable',
   facebook: 'Facebook',
+  twitch: 'Twitch',
 };
 
 /** "YouTube, Vimeo, Imgur, …" */

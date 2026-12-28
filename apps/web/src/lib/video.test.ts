@@ -87,7 +87,17 @@ describe('parseVideoUrl', () => {
   });
 
   it.each([
+    ['https://www.twitch.tv/some_streamer/clip/FaintLightGullWholeWheat?filter=clips', 'twitch', 'FaintLightGullWholeWheat', 'https://clips.twitch.tv/FaintLightGullWholeWheat'],
+    ['https://www.twitch.tv/videos/635475444', 'twitch', '635475444', 'https://www.twitch.tv/videos/635475444'],
+  ])('sends %s through /url', (url, provider, id, watchUrl) => {
+    expect(parseVideoUrl(url)).toEqual({ provider, id, watchUrl, viaUrl: true });
+  });
+
+  it.each([
     '',
+    'https://clips.twitch.tv/embed',
+    'https://www.twitch.tv/some_streamer',
+    'https://www.facebook.com/SomePage',
     '   ',
     'https://www.loom.com/share/abc',
     'https://www.dailymotion.com/user/someone',

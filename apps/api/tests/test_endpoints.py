@@ -212,3 +212,12 @@ def test_more_services_live(path):
     response = client.get(path)
     assert response.status_code == 200, response.text
     assert Image.open(io.BytesIO(response.content)).size == (default_img_width, default_img_height)
+
+
+# Example clip and past broadcast from yt-dlp's Twitch extractor tests
+@pytest.mark.parametrize(
+    "url", ["https://clips.twitch.tv/FaintLightGullWholeWheat", "https://www.twitch.tv/videos/635475444"]
+)
+def test_twitch_live(url):
+    response = client.get("/url", params={"url": url})
+    assert response.status_code == 200, response.text

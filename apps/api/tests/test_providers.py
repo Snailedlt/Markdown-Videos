@@ -383,3 +383,152 @@ def test_facebook_login_page_is_a_502(upstream):
     response = client.get("/facebook/10155529876156509")
     assert response.status_code == 502
     assert len(calls) == 1
+
+
+# --- Twitch -------------------------------
+
+
+@pytest.fixture
+def oauth(upstream, monkeypatch):
+    """Twitch credentials plus a fake token endpoint."""
+    from src import config
+
+    for name, value in {
+        "twitch_client_id": "tw-id",
+        "twitch_client_secret": "tw-secret",
+    }.items():
+        monkeypatch.setattr(config.settings, name, value)
+    providers._tokens.clear()
+    tokens = []
+
+    def fake_post(url, **kwargs):
+        tokens.append(url)
+        return FakeResponse(data={"access_token": f"token-{len(tokens)}", "expires_in": 3600})
+
+    monkeypatch.setattr(providers, "_post", fake_post)
+    routes, calls = upstream
+    return routes, calls, tokens
+
+
+@pytest.mark.parametrize(
+    "url, expected",
+    [
+        ("https://clips.twitch.tv/FaintLightGullWholeWheat", ("twitch", "clip/FaintLightGullWholeWheat")),
+        ("https://www.twitch.tv/some_streamer/clip/FaintLightGullWholeWheat-AbC?filter=clips", ("twitch", "clip/FaintLightGullWholeWheat-AbC")),
+        ("https://clips.twitch.tv/embed?clip=FaintLightGullWholeWheat&parent=x", ("twitch", "clip/FaintLightGullWholeWheat")),
+        ("https://www.twitch.tv/videos/635475444", ("twitch", "video/635475444")),
+    ],
+)
+def test_recognises_twitch_links(url, expected):
+    provider, ref = providers.match(url)
+    assert (provider.key, ref) == expected
+
+
+@pytest.mark.parametrize(
+    "url", ["https://clips.twitch.tv/embed", "https://www.twitch.tv/some_streamer"]
+)
+def test_ignores_twitch_pages(url):
+    assert providers.match(url) is None
+
+
+def test_twitch_clip_thumbnail_and_token_reuse(oauth):
+    routes, calls, tokens = oauth
+    routes["https://api.twitch.tv/helix/clips"] = FakeResponse(
+        data={"data": [{"thumbnail_url": "https://clips-media-assets2.twitch.tv/x-preview-480x272.jpg"}]}
+    )
+    routes["https://clips-media-assets2.twitch.tv/"] = FakeResponse(content=jpeg((480, 272)))
+    for _ in range(2):
+        assert client.get("/url", params={"url": "https://clips.twitch.tv/FaintLightGullWholeWheat"}).status_code == 200
+    assert calls[0] == "https://api.twitch.tv/helix/clips?id=FaintLightGullWholeWheat"
+    assert tokens == ["https://id.twitch.tv/oauth2/token"]  # the app token is cached
+
+
+def test_twitch_video_fills_in_the_thumbnail_size(oauth):
+    routes, calls, _ = oauth
+    routes["https://api.twitch.tv/helix/videos"] = FakeResponse(
+        data={"data": [{"thumbnail_url": "https://static-cdn.jtvnw.net/cf_vods/x/thumb0-%{width}x%{height}.jpg"}]}
+    )
+    routes["https://static-cdn.jtvnw.net/"] = FakeResponse(content=jpeg((1280, 720)))
+    assert client.get("/url", params={"url": "https://www.twitch.tv/videos/635475444"}).status_code == 200
+    assert calls[1] == "https://static-cdn.jtvnw.net/cf_vods/x/thumb0-1280x720.jpg"
+
+
+def test_twitch_refreshes_an_expired_token(oauth):
+    routes, calls, tokens = oauth
+    answers = iter([FakeResponse(status=401), FakeResponse(data={"data": [{"thumbnail_url": "https://cdn.test/t.jpg"}]})])
+    routes["https://api.twitch.tv/"] = lambda url: next(answers)
+    routes["https://cdn.test/"] = FakeResponse(content=jpeg((1280, 720)))
+    assert client.get("/url", params={"url": "https://www.twitch.tv/videos/635475444"}).status_code == 200
+    assert len(tokens) == 2
+
+
+@pytest.mark.parametrize("data", [{"data": []}, {"data": [{"thumbnail_url": ""}]}])
+def test_missing_or_processing_twitch_video_is_a_404(oauth, data):
+    routes, _, _ = oauth
+    routes["https://api.twitch.tv/"] = FakeResponse(data=data)
+    assert client.get("/url", params={"url": "https://www.twitch.tv/videos/635475444"}).status_code == 404
+
+
+def test_wrong_twitch_credentials_are_a_502(oauth, monkeypatch):
+    monkeypatch.setattr(providers, "_post", lambda url, **kw: FakeResponse(status=401))
+    providers._tokens.clear()
+    response = client.get("/url", params={"url": "https://www.twitch.tv/videos/635475444"})
+    assert response.status_code == 502
+    assert "Twitch answered 401" in response.json()["detail"]
+
+
+TWITCH_VIDEO = "https://www.twitch.tv/videos/635475444"
+TWITCH_LOGO = "https://static-cdn.jtvnw.net/ttv-static-metadata/twitch_logo3.jpg"
+TWITCH_FRAME = "https://static-cdn.jtvnw.net/cf_vods/x/thumb/thumb0-640x360.jpg"
+
+
+def twitch_page(image, url=TWITCH_VIDEO):
+    return FakeResponse(content=f"<head><meta property='og:image' content='{image}'></head>".encode(), url=url)
+
+
+@pytest.fixture
+def no_twitch_keys(upstream, monkeypatch):
+    from src import config
+
+    monkeypatch.setattr(config.settings, "twitch_client_id", "")
+    monkeypatch.setattr(config.settings, "twitch_client_secret", "")
+    waits = []
+    monkeypatch.setattr(providers.time, "sleep", waits.append)
+    routes, calls = upstream
+    return routes, calls, waits
+
+
+def test_twitch_works_without_keys(no_twitch_keys):
+    routes, calls, _ = no_twitch_keys
+    routes[TWITCH_VIDEO] = twitch_page(TWITCH_FRAME)
+    routes["https://static-cdn.jtvnw.net/"] = FakeResponse(content=jpeg((1280, 720)))
+    assert client.get("/url", params={"url": TWITCH_VIDEO}).status_code == 200
+    assert calls == [TWITCH_VIDEO, TWITCH_FRAME.replace("640x360", "1280x720")]
+
+
+def test_twitch_clip_page_links_are_read_from_clips_twitch_tv(no_twitch_keys):
+    routes, calls, _ = no_twitch_keys
+    page = "https://clips.twitch.tv/FaintLightGullWholeWheat"
+    routes[page] = twitch_page(TWITCH_FRAME, page)
+    routes["https://static-cdn.jtvnw.net/"] = FakeResponse(content=jpeg((1280, 720)))
+    assert client.get("/url", params={"url": "https://www.twitch.tv/x/clip/FaintLightGullWholeWheat"}).status_code == 200
+    assert calls[0] == page
+
+
+def test_twitch_preview_that_is_not_ready_yet_is_asked_for_again(no_twitch_keys):
+    routes, _, waits = no_twitch_keys
+    pages = iter([twitch_page(TWITCH_LOGO), twitch_page(TWITCH_FRAME)])
+    routes[TWITCH_VIDEO] = lambda url: next(pages)
+    routes["https://static-cdn.jtvnw.net/cf_vods/"] = FakeResponse(content=jpeg((1280, 720)))
+    assert client.get("/url", params={"url": TWITCH_VIDEO}).status_code == 200
+    assert len(waits) == 2
+
+
+def test_twitch_logo_is_never_served_as_a_thumbnail(no_twitch_keys):
+    routes, calls, _ = no_twitch_keys
+    routes[TWITCH_VIDEO] = twitch_page(TWITCH_LOGO)
+    routes["https://static-cdn.jtvnw.net/"] = FakeResponse(content=jpeg((1280, 720)))
+    response = client.get("/url", params={"url": TWITCH_VIDEO})
+    assert response.status_code == 404
+    assert "cache-control" not in response.headers
+    assert TWITCH_LOGO not in calls

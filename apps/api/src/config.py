@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     }
     # The following get filled out by the .env file
     analytics_api_key: str = ""
+    # Twitch, optional: an app from https://dev.twitch.tv/console/apps (client credentials)
+    twitch_client_id: str = ""
+    twitch_client_secret: str = ""
     model_config = SettingsConfigDict(env_file=".env")
 
 
