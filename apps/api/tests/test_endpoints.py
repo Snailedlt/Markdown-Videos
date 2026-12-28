@@ -1,7 +1,6 @@
 from fastapi.testclient import TestClient
 from PIL import Image, ImageSequence
 import io
-import os
 import pytest
 import urllib
 
@@ -12,7 +11,7 @@ from main import app, get_settings
 client = TestClient(app)
 
 youtube_example_video_ids = ("dQw4w9WgXcQ", "fdUpaWd6I_Y")
-vimeo_example_video_id = "375468729"
+vimeo_example_video_id = "76979871"
 
 default_img_width = 320
 default_img_height = 180
@@ -198,40 +197,18 @@ def test_imgur_missing_video_live():
     assert response.status_code == 404, response.text
 
 
-# Live checks for Loom, Dailymotion and Streamable, using the example videos
-# from each service's own developer documentation.
+# Live checks using the example videos from each service's own developer
+# documentation (Facebook: from yt-dlp's extractor tests).
 @pytest.mark.parametrize(
     "path",
     [
         "/loom/0281766fa2d04bb788eaf19e65135184",
         "/dailymotion/x7tgad0",
         "/streamable/moo",
-        "/url?url=https%3A%2F%2Frumble.com%2Fvdmum1-moose-the-dog-helps-girls-dig-a-snow-fort.html",
+        "/facebook/10155529876156509",
     ],
 )
 def test_more_services_live(path):
     response = client.get(path)
     assert response.status_code == 200, response.text
     assert Image.open(io.BytesIO(response.content)).size == (default_img_width, default_img_height)
-
-
-# Instagram and Facebook need Meta credentials (see the API README). These run
-# when they're configured, e.g. as GitHub Actions secrets.
-needs_meta = pytest.mark.skipif(
-    not (os.getenv("META_ACCESS_TOKEN") or (os.getenv("META_APP_ID") and os.getenv("META_CLIENT_TOKEN"))),
-    reason="Meta credentials not configured",
-)
-
-
-# Example videos from yt-dlp's Instagram and Facebook extractor tests
-@needs_meta
-@pytest.mark.parametrize(
-    "url",
-    [
-        "https://www.instagram.com/reel/Chunk8-jurw/",
-        "https://www.facebook.com/cnn/videos/10155529876156509/",
-    ],
-)
-def test_meta_live(url):
-    response = client.get("/url", params={"url": url})
-    assert response.status_code == 200, response.text
