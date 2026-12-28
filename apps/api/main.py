@@ -5,8 +5,10 @@ from functools import lru_cache
 from io import BytesIO
 from fastapi import Depends, FastAPI, HTTPException, Path, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
+from typing import Optional
 from typing_extensions import Annotated
 from api_analytics.fastapi import Analytics
+from PIL import ImageOps
 from starlette.responses import RedirectResponse
 
 
@@ -68,11 +70,18 @@ def youtube_frame(video_id: str, frame: int, width: int, height: int):
     """Frame 0 is the main thumbnail; frames 1-3 are YouTube's auto-generated stills."""
     if frame == 0:
         base_url = f"https://img.youtube.com/vi/{video_id}"
-        image = util.read_img_from_url(
-            url=f"{base_url}/maxresdefault.jpg", alt_url=f"{base_url}/0.jpg"
+        image = util.read_youtube_image(
+            video_id, f"{base_url}/maxresdefault.jpg", f"{base_url}/0.jpg"
         )
     else:
-        image = util.read_img_from_url(f"https://i.ytimg.com/vi/{video_id}/{frame}.jpg")
+        # mq = 320x180, maxres = 1280x720 (not made for every video). The plain
+        # {frame}.jpg is a 120x90 image with black borders.
+        base_url = f"https://i.ytimg.com/vi/{video_id}"
+        small = f"{base_url}/mq{frame}.jpg"
+        large = f"{base_url}/maxres{frame}.jpg"
+        image = util.read_youtube_image(
+            video_id, small if width <= 320 and height <= 180 else large, small
+        )
     return util.add_play_button_to_thumbnail(
         image.convert("RGB").resize((width, height)), "src/img/youtube_play_button.png"
     )
@@ -120,15 +129,21 @@ def youtube_thumbnail(
 
 @app.get("/vimeo/{video_id}", tags=["Vimeo"])
 def vimeo_thumbnail(
-    video_id: str,
+    video_id: str = Path(pattern="^[0-9]{6,11}$"),
     width: Width = 320,
     height: Height = 180,
     filetype: util.Supported_Filetype = util.Supported_Filetype.JPEG,
+    h: Annotated[
+        Optional[str],
+        Query(
+            pattern="^[0-9a-fA-F]{6,20}$",
+            description="Only for unlisted videos: the hash in vimeo.com/ID/HASH",
+        ),
+    ] = None,
 ) -> Response:
     image = util.add_play_button_to_thumbnail(
-        util.read_img_from_url(f"https://vumbnail.com/{video_id}.jpg")
-        .convert("RGB")
-        .resize((width, height)),
+        # Cropped, not stretched: Vimeo thumbnails have the shape of the video
+        ImageOps.fit(util.read_vimeo_image(video_id, h).convert("RGB"), (width, height)),
         "src/img/vimeo_play_button.png",
     )
     return image_response(image, filetype.value)
@@ -191,7 +206,8 @@ def url_to_thumbnail(
             return youtube_thumbnail(video_id, width, height, filetype)
         video_id = util.get_video_id_by_url(url, util.URL_Regex.VIMEO)
         if video_id is not None:
-            return vimeo_thumbnail(video_id, width, height, filetype)
+            video_hash = util.get_vimeo_hash_by_url(url)
+            return vimeo_thumbnail(video_id, width, height, filetype, video_hash)
         matched = providers.match(url)
         if matched is not None:
             provider, video_id = matched
