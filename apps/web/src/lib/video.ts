@@ -3,6 +3,8 @@ export type Provider = 'youtube' | 'vimeo' | 'imgur' | 'loom' | 'dailymotion' | 
 export type ParsedVideo = {
   provider: Provider;
   id: string;
+  /** Key of an unlisted Vimeo video (vimeo.com/ID/HASH) */
+  hash?: string;
   /** Canonical, shareable link to the video */
   watchUrl: string;
 };
@@ -25,7 +27,7 @@ export const API_BASE_URL: string = (
 const YOUTUBE_REGEX =
   /^(?:(?:https?:\/\/(?:www\.)?(?:m\.)?youtube\.com))\/(?:(?:oembed\?url=https?%3A\/\/(?:www\.)youtube.com\/watch\?(?:v%3D)([A-Za-z0-9_-]{11}))|(?:attribution_link\?a=.*watch(?:%3Fv%3D|%3Fv%3D)([A-Za-z0-9_-]{11}))).*|(?:https?:)?(?:\/\/)?(?:(?:www\.|m\.|music\.)?youtube(?:-nocookie)?\.com\/(?:(?:watch)?\?(?:[^#]*?&)?v=|embed\/|v\/|e\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11}).*$/i;
 const VIMEO_REGEX =
-  /^(?:https?:\/\/)?(?:www\.)?(?:player\.)?vimeo\.com\/(?:[a-z]*\/)*(?:.*\/)?([0-9]{6,11})(?:[?#/].*)?$/i;
+  /^(?:https?:\/\/)?(?:www\.)?(?:player\.)?vimeo\.com\/(?:video\/|channels\/[\w-]+\/|groups\/[\w-]+\/videos\/|(?:showcase|album)\/\d+\/video\/|ondemand\/[\w-]+\/|[\w-]+\/review\/)?([0-9]{6,11})(?:\/([0-9a-f]{6,20}))?\/?(?:[?#].*)?$/i;
 const YOUTUBE_ID_REGEX = /^[A-Za-z0-9_-]{11}$/;
 
 // Kept in sync with apps/api/src/providers.py
@@ -56,7 +58,11 @@ export function parseVideoUrl(input: string): ParsedVideo | null {
 
   const vimeo = value.match(VIMEO_REGEX);
   if (vimeo?.[1]) {
-    return { provider: 'vimeo', id: vimeo[1], watchUrl: `https://vimeo.com/${vimeo[1]}` };
+    const id = vimeo[1];
+    const hash = vimeo[2] ?? value.match(/[?&]h=([0-9a-f]{6,20})(?=[&#]|$)/i)?.[1];
+    return hash
+      ? { provider: 'vimeo', id, hash, watchUrl: `https://vimeo.com/${id}/${hash}` }
+      : { provider: 'vimeo', id, watchUrl: `https://vimeo.com/${id}` };
   }
 
   for (const re of IMGUR_REGEXES) {
@@ -92,6 +98,7 @@ export const supportsGif = (provider: Provider) => provider === 'youtube';
 export function buildImageUrl(video: ParsedVideo, opts: EmbedOptions): string {
   const isGif = opts.format === 'gif' && supportsGif(video.provider);
   const params = new URLSearchParams();
+  if (video.hash) params.set('h', video.hash);
   if (opts.width !== DEFAULT_OPTIONS.width) params.set('width', String(opts.width));
   if (opts.height !== DEFAULT_OPTIONS.height) params.set('height', String(opts.height));
   if (isGif) {
