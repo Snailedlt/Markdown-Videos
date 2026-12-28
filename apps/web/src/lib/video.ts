@@ -4,8 +4,7 @@ export type Provider =
   | 'imgur'
   | 'loom'
   | 'dailymotion'
-  | 'streamable'
-  | 'rumble';
+  | 'streamable';
 
 export type ParsedVideo = {
   provider: Provider;
@@ -80,12 +79,6 @@ const RULES: Rule[] = [
     provider: 'streamable',
     re: /^(?:https?:\/\/)?(?:www\.)?streamable\.com\/(?:[eos]\/)?(?!(?:login|signup|upload|pricing|settings|about|blog|terms|privacy|documentation|clipper|tools|enterprise)\b)([a-z0-9]{3,10})(?=[/?#]|$)/i,
     link: (id) => `https://streamable.com/${id}`,
-  },
-  {
-    provider: 'rumble',
-    // Page and embed IDs differ, so Rumble goes through /url with the page link
-    re: /^(?:https?:\/\/)?(?:www\.)?rumble\.com\/(?:embed\/)?(v[0-9a-z]{3,10})(?:-[\w-]*\.html|\/)?(?:[?#].*)?$/i,
-    video: (m, value) => ({ id: m[1], watchUrl: asLink(value), viaUrl: true }),
   },
 ];
 
@@ -172,7 +165,6 @@ export const PROVIDER_LABEL: Record<Provider, string> = {
   loom: 'Loom',
   dailymotion: 'Dailymotion',
   streamable: 'Streamable',
-  rumble: 'Rumble',
 };
 
 /** "YouTube, Vimeo, Imgur, …" */
