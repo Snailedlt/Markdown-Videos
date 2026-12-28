@@ -48,6 +48,22 @@ describe('parseVideoUrl', () => {
     expect(parseVideoUrl(url)).toEqual({ provider: 'vimeo', id, watchUrl: `https://vimeo.com/${id}` });
   });
 
+  it.each([
+    ['https://vimeo.com/392479337/a52724358e', '392479337', 'a52724358e'],
+    // A hash that starts with digits must not be taken for the video ID
+    ['https://vimeo.com/581039021/9603038895?share=copy', '581039021', '9603038895'],
+    ['https://player.vimeo.com/video/392479337?h=a52724358e&title=0', '392479337', 'a52724358e'],
+  ])('keeps the hash of the unlisted Vimeo video in %s', (url, id, hash) => {
+    const video = parseVideoUrl(url)!;
+    expect(video).toEqual({ provider: 'vimeo', id, hash, watchUrl: `https://vimeo.com/${id}/${hash}` });
+    expect(buildImageUrl(video, DEFAULT_OPTIONS)).toBe(`${API_BASE_URL}/vimeo/${id}?h=${hash}`);
+  });
+
+  it.each(['https://vimeo.com/showcase/11111111', 'https://vimeo.com/user1234567'])(
+    'rejects %s, which is not a single video',
+    (url) => expect(parseVideoUrl(url)).toBeNull()
+  );
+
   it.each(['', '   ', 'hello', 'https://example.com/watch?v=dQw4w9WgXcQ', 'https://vimeo.com/about', 'dQw4w9WgXc'])(
     'rejects %j',
     (input) => {
