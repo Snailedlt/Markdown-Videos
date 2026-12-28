@@ -25,13 +25,8 @@ Markdown Videos lets you embed Youtube videos into GitHub markdown with ease!
 | Loom | `loom.com/share/ID` | |
 | Dailymotion | `dailymotion.com/video/ID`, `dai.ly/ID` | |
 | Streamable | `streamable.com/ID` | |
-| Rumble | `rumble.com/ID-title.html` | |
-| Instagram¹ | `instagram.com/p/…`, `/reel/…`, `/tv/…` | |
-| Facebook¹ | `facebook.com/…/videos/ID`, `/watch/?v=ID`, `/reel/ID` | |
-| Twitch¹ | `clips.twitch.tv/…`, `twitch.tv/…/clip/…`, `twitch.tv/videos/ID` | |
-| Reddit¹ | `reddit.com/r/…/comments/ID/…`, `redd.it/ID`, `reddit.com/r/…/s/…` | |
-
-¹ Needs API credentials on the server (see the [API README](apps/api/README.md#supported-services)).
+| Facebook | `facebook.com/…/videos/ID`, `/watch/?v=ID`, `/reel/ID` | |
+| Twitch | `clips.twitch.tv/…`, `twitch.tv/…/clip/…`, `twitch.tv/videos/ID` | |
 
 Missing a service? [Open an issue](https://github.com/Snailedlt/Markdown-Videos/issues). New services are added in [`apps/api/src/providers.py`](apps/api/src/providers.py).
 

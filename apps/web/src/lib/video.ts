@@ -5,15 +5,14 @@ export type Provider =
   | 'loom'
   | 'dailymotion'
   | 'streamable'
-  | 'rumble'
-  | 'instagram'
   | 'facebook'
-  | 'twitch'
-  | 'reddit';
+  | 'twitch';
 
 export type ParsedVideo = {
   provider: Provider;
   id: string;
+  /** Key of an unlisted Vimeo video (vimeo.com/ID/HASH) */
+  hash?: string;
   /** Canonical, shareable link to the video */
   watchUrl: string;
   /** The thumbnail needs the full link, so it goes through /url?url=... */
@@ -38,7 +37,7 @@ export const API_BASE_URL: string = (
 const YOUTUBE_REGEX =
   /^(?:(?:https?:\/\/(?:www\.)?(?:m\.)?youtube\.com))\/(?:(?:oembed\?url=https?%3A\/\/(?:www\.)youtube.com\/watch\?(?:v%3D)([A-Za-z0-9_-]{11}))|(?:attribution_link\?a=.*watch(?:%3Fv%3D|%3Fv%3D)([A-Za-z0-9_-]{11}))).*|(?:https?:)?(?:\/\/)?(?:(?:www\.|m\.|music\.)?youtube(?:-nocookie)?\.com\/(?:(?:watch)?\?(?:[^#]*?&)?v=|embed\/|v\/|e\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11}).*$/i;
 const VIMEO_REGEX =
-  /^(?:https?:\/\/)?(?:www\.)?(?:player\.)?vimeo\.com\/(?:[a-z]*\/)*(?:.*\/)?([0-9]{6,11})(?:[?#/].*)?$/i;
+  /^(?:https?:\/\/)?(?:www\.)?(?:player\.)?vimeo\.com\/(?:video\/|channels\/[\w-]+\/|groups\/[\w-]+\/videos\/|(?:showcase|album)\/\d+\/video\/|ondemand\/[\w-]+\/|[\w-]+\/review\/)?([0-9]{6,11})(?:\/([0-9a-f]{6,20}))?\/?(?:[?#].*)?$/i;
 const YOUTUBE_ID_REGEX = /^[A-Za-z0-9_-]{11}$/;
 
 /** A link as https://, without its query string (unless `keepQuery`). */
@@ -84,17 +83,6 @@ const RULES: Rule[] = [
     link: (id) => `https://streamable.com/${id}`,
   },
   {
-    provider: 'rumble',
-    // Page and embed IDs differ, so Rumble goes through /url with the page link
-    re: /^(?:https?:\/\/)?(?:www\.)?rumble\.com\/(?:embed\/)?(v[0-9a-z]{3,10})(?:-[\w-]*\.html|\/)?(?:[?#].*)?$/i,
-    video: (m, value) => ({ id: m[1], watchUrl: asLink(value), viaUrl: true }),
-  },
-  {
-    provider: 'instagram',
-    re: /^(?:https?:\/\/)?(?:www\.|m\.)?instagram\.com\/(?:[\w.]+\/)?(?:p|reels?|tv)\/([A-Za-z0-9_-]{5,40})(?=[/?#]|$)/i,
-    link: (id) => `https://www.instagram.com/p/${id}/`,
-  },
-  {
     provider: 'facebook',
     re: /^(?:https?:\/\/)?(?:www\.|m\.|web\.)?facebook\.com\/(?:[\w.-]+\/videos\/(?:[\w.-]+\/)?|watch\/?\?(?:[^#]*&)?v=|reel\/|video\.php\?(?:[^#]*&)?v=)(\d{8,20})(?=[/?#&]|$)/i,
     link: (id) => `https://www.facebook.com/watch/?v=${id}`,
@@ -115,22 +103,6 @@ const RULES: Rule[] = [
     re: /^(?:https?:\/\/)?(?:www\.|m\.)?twitch\.tv\/videos\/(\d{6,15})(?=[/?#]|$)/i,
     video: (m) => ({ id: m[1], watchUrl: `https://www.twitch.tv/videos/${m[1]}`, viaUrl: true }),
   },
-  ...[
-    /^(?:https?:\/\/)?(?:www\.|old\.|new\.|np\.|m\.)?reddit\.com\/(?:r\/\w+\/)?comments\/([a-z0-9]{5,10})(?=[/?#]|$)/i,
-    /^(?:https?:\/\/)?redd\.it\/([a-z0-9]{5,10})\/?(?:[?#].*)?$/i,
-  ].map(
-    (re): Rule => ({
-      provider: 'reddit',
-      re,
-      video: (m) => ({ id: m[1].toLowerCase(), watchUrl: `https://redd.it/${m[1].toLowerCase()}` }),
-    })
-  ),
-  {
-    provider: 'reddit',
-    // Share links (reddit.com/r/<sub>/s/<code>): the API follows them to the post
-    re: /^(?:https?:\/\/)?(?:www\.)?reddit\.com\/r\/\w+\/s\/([A-Za-z0-9]{6,20})\/?(?:[?#].*)?$/i,
-    video: (m, value) => ({ id: m[1], watchUrl: asLink(value), viaUrl: true }),
-  },
 ];
 
 /** Parse a video link (or a bare YouTube video id) into its parts. */
@@ -146,7 +118,11 @@ export function parseVideoUrl(input: string): ParsedVideo | null {
 
   const vimeo = value.match(VIMEO_REGEX);
   if (vimeo?.[1]) {
-    return { provider: 'vimeo', id: vimeo[1], watchUrl: `https://vimeo.com/${vimeo[1]}` };
+    const id = vimeo[1];
+    const hash = vimeo[2] ?? value.match(/[?&]h=([0-9a-f]{6,20})(?=[&#]|$)/i)?.[1];
+    return hash
+      ? { provider: 'vimeo', id, hash, watchUrl: `https://vimeo.com/${id}/${hash}` }
+      : { provider: 'vimeo', id, watchUrl: `https://vimeo.com/${id}` };
   }
 
   for (const rule of RULES) {
@@ -175,6 +151,7 @@ export function buildImageUrl(video: ParsedVideo, opts: EmbedOptions): string {
   const params = new URLSearchParams();
   const viaUrl = video.viaUrl === true;
   if (viaUrl) params.set('url', video.watchUrl);
+  if (video.hash) params.set('h', video.hash);
   if (opts.width !== DEFAULT_OPTIONS.width) params.set('width', String(opts.width));
   if (opts.height !== DEFAULT_OPTIONS.height) params.set('height', String(opts.height));
   if (isGif) {
@@ -211,11 +188,8 @@ export const PROVIDER_LABEL: Record<Provider, string> = {
   loom: 'Loom',
   dailymotion: 'Dailymotion',
   streamable: 'Streamable',
-  rumble: 'Rumble',
-  instagram: 'Instagram',
   facebook: 'Facebook',
   twitch: 'Twitch',
-  reddit: 'Reddit',
 };
 
 /** "YouTube, Vimeo, Imgur, …" */
