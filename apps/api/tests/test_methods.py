@@ -13,9 +13,10 @@ client = TestClient(app)
 
 @functools.cache
 def youtube_video_status(video_id: str) -> int:
-    """Check each video once: ~150 URL formats share about a dozen IDs, and
-    requesting YouTube for every one of them gets CI rate limited (429)."""
-    return requests.get(f"https://youtu.be/{video_id}", timeout=15).status_code
+    """200 if the video exists, 404 if not. Asks the thumbnail host, like the API
+    does: youtu.be pages rate limit CI runners (429). Each video is checked once,
+    as ~150 URL formats share about a dozen IDs."""
+    return requests.get(f"https://img.youtube.com/vi/{video_id}/0.jpg", timeout=15).status_code
 
 
 @pytest.mark.parametrize(
