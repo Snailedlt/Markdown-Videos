@@ -11,7 +11,7 @@ from main import app, get_settings
 client = TestClient(app)
 
 youtube_example_video_ids = ("dQw4w9WgXcQ", "fdUpaWd6I_Y")
-vimeo_example_video_id = "375468729"
+vimeo_example_video_id = "76979871"
 
 default_img_width = 320
 default_img_height = 180
