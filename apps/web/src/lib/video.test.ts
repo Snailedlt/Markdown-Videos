@@ -49,6 +49,22 @@ describe('parseVideoUrl', () => {
   });
 
   it.each([
+    ['https://vimeo.com/392479337/a52724358e', '392479337', 'a52724358e'],
+    // A hash that starts with digits must not be taken for the video ID
+    ['https://vimeo.com/581039021/9603038895?share=copy', '581039021', '9603038895'],
+    ['https://player.vimeo.com/video/392479337?h=a52724358e&title=0', '392479337', 'a52724358e'],
+  ])('keeps the hash of the unlisted Vimeo video in %s', (url, id, hash) => {
+    const video = parseVideoUrl(url)!;
+    expect(video).toEqual({ provider: 'vimeo', id, hash, watchUrl: `https://vimeo.com/${id}/${hash}` });
+    expect(buildImageUrl(video, DEFAULT_OPTIONS)).toBe(`${API_BASE_URL}/vimeo/${id}?h=${hash}`);
+  });
+
+  it.each(['https://vimeo.com/showcase/11111111', 'https://vimeo.com/user1234567'])(
+    'rejects %s, which is not a single video',
+    (url) => expect(parseVideoUrl(url)).toBeNull()
+  );
+
+  it.each([
     ['https://i.imgur.com/A61SaA1.mp4', 'A61SaA1'],
     ['https://i.imgur.com/A61SaA1.gifv', 'A61SaA1'],
     ['i.imgur.com/A61SaA1.gif', 'A61SaA1'],
@@ -64,15 +80,13 @@ describe('parseVideoUrl', () => {
     ['https://www.dailymotion.com/video/x7tgad0_some-title', 'dailymotion', 'x7tgad0', 'https://www.dailymotion.com/video/x7tgad0'],
     ['https://dai.ly/x7tgad0', 'dailymotion', 'x7tgad0', 'https://www.dailymotion.com/video/x7tgad0'],
     ['https://streamable.com/moo', 'streamable', 'moo', 'https://streamable.com/moo'],
-    ['https://streamable.com/e/moo?autoplay=1', 'streamable', 'moo', 'https://streamable.com/moo'],
-    ['https://www.instagram.com/reel/Chunk8-jurw/?igsh=abc', 'instagram', 'Chunk8-jurw', 'https://www.instagram.com/p/Chunk8-jurw/'],
     ['https://www.facebook.com/cnn/videos/10155529876156509/', 'facebook', '10155529876156509', 'https://www.facebook.com/watch/?v=10155529876156509'],
+    ['https://streamable.com/e/moo?autoplay=1', 'streamable', 'moo', 'https://streamable.com/moo'],
   ])('finds the video in %s', (url, provider, id, watchUrl) => {
     expect(parseVideoUrl(url)).toEqual({ provider, id, watchUrl });
   });
 
   it.each([
-    ['https://rumble.com/vdmum1-moose-the-dog-helps-girls-dig-a-snow-fort.html?e9s=src_v1', 'rumble', 'vdmum1', 'https://rumble.com/vdmum1-moose-the-dog-helps-girls-dig-a-snow-fort.html'],
     ['https://www.twitch.tv/some_streamer/clip/FaintLightGullWholeWheat?filter=clips', 'twitch', 'FaintLightGullWholeWheat', 'https://clips.twitch.tv/FaintLightGullWholeWheat'],
     ['https://www.twitch.tv/videos/635475444', 'twitch', '635475444', 'https://www.twitch.tv/videos/635475444'],
   ])('sends %s through /url', (url, provider, id, watchUrl) => {
@@ -81,16 +95,14 @@ describe('parseVideoUrl', () => {
 
   it.each([
     '',
+    'https://clips.twitch.tv/embed',
+    'https://www.twitch.tv/some_streamer',
+    'https://www.facebook.com/SomePage',
     '   ',
     'https://www.loom.com/share/abc',
     'https://www.dailymotion.com/user/someone',
     'https://streamable.com/login',
     'https://streamable.com/upload',
-    'https://rumble.com/c/SomeChannel',
-    'https://www.instagram.com/someuser/',
-    'https://www.facebook.com/SomePage',
-    'https://clips.twitch.tv/embed',
-    'https://www.twitch.tv/some_streamer',
     'hello',
     'https://example.com/watch?v=dQw4w9WgXcQ',
     'https://vimeo.com/about',

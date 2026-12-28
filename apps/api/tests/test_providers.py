@@ -145,6 +145,12 @@ def test_imgur_rejects_malformed_ids(video_id):
     assert client.get(f"/imgur/{video_id}").status_code == 422
 
 
+def test_unsupported_link_lists_the_supported_services():
+    response = client.get("/url", params={"url": "https://example.com/video"})
+    assert response.status_code == 400
+    assert "Imgur" in response.json()["detail"]
+
+
 # --- Drawing --------------------------------------------------------------------
 
 
@@ -266,123 +272,117 @@ def test_malformed_ids_are_rejected(path):
     assert client.get(path).status_code == 422
 
 
-# --- Rumble ---------------------------------------------------------------------
+# --- Page preview images ---------------------------------------------------------
 
-RUMBLE = "https://rumble.com/vdmum1-moose-the-dog-helps-girls-dig-a-snow-fort.html"
-
-
-@pytest.mark.parametrize(
-    "url, expected",
-    [
-        (RUMBLE, ("rumble", RUMBLE)),
-        (RUMBLE + "?e9s=src_v1_upp", ("rumble", RUMBLE)),
-    ],
-)
-def test_recognises_rumble(url, expected):
-    provider, ref = providers.match(url)
-    assert (provider.key, ref) == expected
+EXAMPLE = providers.Provider(key="example", name="Example", patterns=(), color=(0, 0, 0), fetch=lambda p, r: None)
+VIDEO_PAGE = "https://video.example.test/watch/abc123"
+PAGE = """<html><head><title>x</title>
+<meta property="og:title" content="A video">
+<meta property="og:image" content="https://img.example.test/covers/abc123.jpg?a=1&amp;b=2">
+</head><body></body></html>"""
 
 
-@pytest.mark.parametrize("url", ["https://rumble.com/c/SomeChannel", "https://rumble.com/user/someone"])
-def test_ignores_rumble_pages(url):
-    assert providers.match(url) is None
+def preview():
+    return providers.page_preview_url(EXAMPLE, "abc123", VIDEO_PAGE, lambda url: url.endswith("/watch/abc123"))
 
 
-def test_rumble_thumbnail_through_oembed(upstream):
-    routes, calls = upstream
-    routes["https://rumble.com/api/Media/oembed.json"] = FakeResponse(
-        data={"thumbnail_url": "https://sp.rmbl.ws/s8/1/a/b/c/d/x.OvCc.1.jpg"}
-    )
-    routes["https://sp.rmbl.ws/"] = FakeResponse(content=jpeg((1280, 720)))
-    response = client.get("/url", params={"url": RUMBLE})
-    assert response.status_code == 200
-    assert calls[0].startswith("https://rumble.com/api/Media/oembed.json?url=https%3A%2F%2Frumble.com%2Fvdmum1-")
-
-
-def test_rumble_has_no_id_route():
-    assert client.get("/rumble/vdmum1").status_code == 404
-
-
-# --- Instagram, Facebook (Meta Graph API; need credentials) -------------------------
-
-
-@pytest.fixture
-def meta_credentials(monkeypatch):
-    from src import config
-
-    monkeypatch.setattr(config.settings, "meta_app_id", "123")
-    monkeypatch.setattr(config.settings, "meta_client_token", "abc")
-    monkeypatch.setattr(config.settings, "meta_access_token", "")
-
-
-@pytest.mark.parametrize(
-    "url, expected",
-    [
-        ("https://www.instagram.com/p/C1a2B3c4D5e/", ("instagram", "C1a2B3c4D5e")),
-        ("https://www.instagram.com/reel/C1a2B3c4D5e/?igsh=abc", ("instagram", "C1a2B3c4D5e")),
-        ("https://instagram.com/someuser/reel/C1a2B3c4D5e", ("instagram", "C1a2B3c4D5e")),
-        ("https://www.facebook.com/SomePage/videos/1234567890123456/", ("facebook", "1234567890123456")),
-        ("https://www.facebook.com/watch/?v=1234567890123456", ("facebook", "1234567890123456")),
-        ("https://www.facebook.com/reel/1234567890123456", ("facebook", "1234567890123456")),
-    ],
-)
-def test_recognises_meta_links(url, expected):
-    provider, ref = providers.match(url)
-    assert (provider.key, ref) == expected
-
-
-@pytest.mark.parametrize("url", ["https://www.instagram.com/someuser/", "https://www.facebook.com/SomePage"])
-def test_ignores_meta_profiles(url):
-    assert providers.match(url) is None
-
-
-@pytest.mark.parametrize("path", ["/instagram/C1a2B3c4D5e", "/facebook/1234567890123456"])
-def test_meta_services_say_when_they_are_not_set_up(upstream, monkeypatch, path):
-    from src import config
-
-    for name in ("meta_app_id", "meta_client_token", "meta_access_token"):
-        monkeypatch.setattr(config.settings, name, "")
-    routes, calls = upstream
-    response = client.get(path)
-    assert response.status_code == 501
-    assert "META_APP_ID and META_CLIENT_TOKEN" in response.json()["detail"]
-    assert "cache-control" not in response.headers
-    assert calls == []  # nothing was requested from Meta
-
-
-def test_instagram_thumbnail(upstream, meta_credentials):
-    routes, calls = upstream
-    routes["https://graph.facebook.com/instagram_oembed"] = FakeResponse(
-        data={"thumbnail_url": "https://scontent.cdninstagram.com/v/t51/x.jpg?stp=1"}
-    )
-    routes["https://scontent.cdninstagram.com/"] = FakeResponse(content=jpeg((640, 1136)))
-    response = client.get("/url", params={"url": "https://www.instagram.com/reel/C1a2B3c4D5e/"})
-    assert response.status_code == 200
-    assert calls[0] == (
-        "https://graph.facebook.com/instagram_oembed?url=https%3A%2F%2Fwww.instagram.com%2Fp%2FC1a2B3c4D5e%2F"
-        "&fields=thumbnail_url&access_token=123%7Cabc"
-    )
-
-
-def test_facebook_thumbnail_uses_an_access_token_when_given(upstream, monkeypatch):
-    from src import config
-
-    monkeypatch.setattr(config.settings, "meta_access_token", "EAAG-token")
-    routes, calls = upstream
-    routes["https://graph.facebook.com/1234567890123456"] = FakeResponse(data={"picture": "https://scontent.xx.fbcdn.net/p.jpg"})
-    routes["https://scontent.xx.fbcdn.net/"] = FakeResponse(content=jpeg((1280, 720)))
-    assert client.get("/facebook/1234567890123456").status_code == 200
-    assert calls[0] == "https://graph.facebook.com/1234567890123456?fields=picture&access_token=EAAG-token"
-
-
-@pytest.mark.parametrize(
-    "status, code, expected",
-    [(400, 100, 404), (404, 803, 404), (400, 190, 502), (403, 200, 502), (400, 4, 502), (500, 1, 502)],
-)
-def test_meta_errors(upstream, meta_credentials, status, code, expected):
+def test_reads_the_pages_preview_image(upstream):
     routes, _ = upstream
-    routes["https://graph.facebook.com/"] = FakeResponse(status=status, data={"error": {"code": code}})
-    assert client.get("/instagram/C1a2B3c4D5e").status_code == expected
+    routes[VIDEO_PAGE] = FakeResponse(content=PAGE.encode(), url=VIDEO_PAGE)
+    # HTML entities in the content attribute are decoded
+    assert preview() == "https://img.example.test/covers/abc123.jpg?a=1&b=2"
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [
+        '<meta content="//img.example.test/a.jpg" property="og:image">',  # attribute order, protocol-relative
+        '<meta name="twitter:image" content="/a.jpg">',  # relative to the page
+        '<meta itemprop="image" content="https://img.example.test/a.jpg">',
+    ],
+)
+def test_preview_image_variants(upstream, tag):
+    routes, _ = upstream
+    routes[VIDEO_PAGE] = FakeResponse(content=f"<head>{tag}</head>".encode(), url=VIDEO_PAGE)
+    assert preview() in ("https://img.example.test/a.jpg", "https://video.example.test/a.jpg")
+
+
+def test_page_without_a_preview_image(upstream):
+    routes, _ = upstream
+    routes[VIDEO_PAGE] = FakeResponse(content=b"<html><head></head></html>", url=VIDEO_PAGE)
+    assert preview() is None
+
+
+@pytest.mark.parametrize(
+    "landed_on",
+    [
+        "https://video.example.test/login",
+        # Login and error pages often carry the original URL in the query
+        # string. That must not count as still being on the video's page.
+        "https://video.example.test/404?redirectPath=https%3A%2F%2Fvideo.example.test%2Fwatch%2Fabc123",
+        "https://video.example.test/login?redirectPath=https://video.example.test/watch/abc123",
+    ],
+)
+def test_redirect_away_from_the_video_is_a_refusal(upstream, landed_on):
+    routes, calls = upstream
+    # The page we're sent to has a preview image too (usually the site's logo)
+    routes[VIDEO_PAGE] = FakeResponse(content=PAGE.encode(), url=landed_on)
+    with pytest.raises(providers.UpstreamError) as refused:
+        preview()
+    assert "sent us to another page instead of the video" in refused.value.detail
+    assert len(calls) == 1  # the logo is never downloaded
+
+
+# --- Facebook ----------------------------------------------------------------------
+
+FACEBOOK_WATCH = "https://www.facebook.com/watch/?v=10155529876156509"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.facebook.com/cnn/videos/10155529876156509/",
+        "https://www.facebook.com/cnn/videos/some-title/10155529876156509/?ref=share",
+        "https://www.facebook.com/watch/?v=10155529876156509",
+        "https://m.facebook.com/watch?ref=x&v=10155529876156509",
+        "https://www.facebook.com/reel/10155529876156509",
+        "https://www.facebook.com/video.php?v=10155529876156509",
+    ],
+)
+def test_recognises_facebook_links(url):
+    provider, ref = providers.match(url)
+    assert (provider.key, ref) == ("facebook", "10155529876156509")
+
+
+@pytest.mark.parametrize("url", ["https://www.facebook.com/cnn", "https://www.facebook.com/watch/"])
+def test_ignores_facebook_pages(url):
+    assert providers.match(url) is None
+
+
+def test_facebook_thumbnail_from_the_page_preview(upstream):
+    routes, calls = upstream
+    page = b'<head><meta property="og:image" content="https://scontent.xx.fbcdn.net/a.jpg?x=1&amp;y=2" /></head>'
+    routes[FACEBOOK_WATCH] = FakeResponse(content=page, url="https://www.facebook.com/cnn/videos/10155529876156509/")
+    routes["https://scontent.xx.fbcdn.net/"] = FakeResponse(content=jpeg((1080, 1080)))
+    response = client.get("/facebook/10155529876156509")
+    assert response.status_code == 200
+    assert calls == [FACEBOOK_WATCH, "https://scontent.xx.fbcdn.net/a.jpg?x=1&y=2"]
+
+
+def test_missing_facebook_video_is_a_404(upstream):
+    routes, _ = upstream
+    routes[FACEBOOK_WATCH] = FakeResponse(content=b"<head></head>", url=FACEBOOK_WATCH)
+    assert client.get("/facebook/10155529876156509").status_code == 404
+
+
+def test_facebook_login_page_is_a_502(upstream):
+    routes, calls = upstream
+    routes[FACEBOOK_WATCH] = FakeResponse(
+        content=PAGE.encode(), url="https://www.facebook.com/login/?next=https%3A%2F%2Fwww.facebook.com%2Fwatch%2F"
+    )
+    response = client.get("/facebook/10155529876156509")
+    assert response.status_code == 502
+    assert len(calls) == 1
 
 
 # --- Twitch -------------------------------
@@ -532,64 +532,3 @@ def test_twitch_logo_is_never_served_as_a_thumbnail(no_twitch_keys):
     assert response.status_code == 404
     assert "cache-control" not in response.headers
     assert TWITCH_LOGO not in calls
-
-
-# --- Page preview images ---------------------------------------------------------
-
-EXAMPLE = providers.Provider(key="example", name="Example", patterns=(), color=(0, 0, 0), fetch=lambda p, r: None)
-VIDEO_PAGE = "https://video.example.test/watch/abc123"
-PAGE = """<html><head><title>x</title>
-<meta property="og:title" content="A video">
-<meta property="og:image" content="https://img.example.test/covers/abc123.jpg?a=1&amp;b=2">
-</head><body></body></html>"""
-
-
-def preview():
-    return providers.page_preview_url(EXAMPLE, "abc123", VIDEO_PAGE, lambda url: url.endswith("/watch/abc123"))
-
-
-def test_reads_the_pages_preview_image(upstream):
-    routes, _ = upstream
-    routes[VIDEO_PAGE] = FakeResponse(content=PAGE.encode(), url=VIDEO_PAGE)
-    # HTML entities in the content attribute are decoded
-    assert preview() == "https://img.example.test/covers/abc123.jpg?a=1&b=2"
-
-
-@pytest.mark.parametrize(
-    "tag",
-    [
-        '<meta content="//img.example.test/a.jpg" property="og:image">',  # attribute order, protocol-relative
-        '<meta name="twitter:image" content="/a.jpg">',  # relative to the page
-        '<meta itemprop="image" content="https://img.example.test/a.jpg">',
-    ],
-)
-def test_preview_image_variants(upstream, tag):
-    routes, _ = upstream
-    routes[VIDEO_PAGE] = FakeResponse(content=f"<head>{tag}</head>".encode(), url=VIDEO_PAGE)
-    assert preview() in ("https://img.example.test/a.jpg", "https://video.example.test/a.jpg")
-
-
-def test_page_without_a_preview_image(upstream):
-    routes, _ = upstream
-    routes[VIDEO_PAGE] = FakeResponse(content=b"<html><head></head></html>", url=VIDEO_PAGE)
-    assert preview() is None
-
-
-@pytest.mark.parametrize(
-    "landed_on",
-    [
-        "https://video.example.test/login",
-        # Login and error pages often carry the original URL in the query
-        # string. That must not count as still being on the video's page.
-        "https://video.example.test/404?redirectPath=https%3A%2F%2Fvideo.example.test%2Fwatch%2Fabc123",
-        "https://video.example.test/login?redirectPath=https://video.example.test/watch/abc123",
-    ],
-)
-def test_redirect_away_from_the_video_is_a_refusal(upstream, landed_on):
-    routes, calls = upstream
-    # The page we're sent to has a preview image too (usually the site's logo)
-    routes[VIDEO_PAGE] = FakeResponse(content=PAGE.encode(), url=landed_on)
-    with pytest.raises(providers.UpstreamError) as refused:
-        preview()
-    assert "sent us to another page instead of the video" in refused.value.detail
-    assert len(calls) == 1  # the logo is never downloaded

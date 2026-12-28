@@ -56,18 +56,8 @@
 | Loom | `/loom/{video_id}` | The 32-character ID from `loom.com/share/…` |
 | Dailymotion | `/dailymotion/{video_id}` | IDs start with `x` (`dailymotion.com/video/x7tgad0`, `dai.ly/x7tgad0`) |
 | Streamable | `/streamable/{video_id}` | `streamable.com/ID` |
-| Rumble | `/url?url={rumble_link}` | Needs the page link (`rumble.com/v…-title.html`); page and embed IDs differ |
-| Instagram | `/instagram/{shortcode}` | **Needs credentials** (below). Posts, reels and IGTV |
-| Facebook | `/facebook/{video_id}` | **Needs credentials** (below). Public videos and reels |
+| Facebook | `/facebook/{video_id}` | Public videos and reels. Short share links (`fb.watch`, `/share/…`) don't contain the ID |
 | Twitch | `/url?url={twitch_link}` | Clips and past broadcasts (not live streams). The first request for a video can take a few seconds |
-
-### Services that need credentials
-
-Instagram and Facebook only offer thumbnails through Meta's Graph API. Without credentials these services answer **501** with a message saying what's missing; everything else keeps working.
-
-1. Create an app at [developers.facebook.com/apps](https://developers.facebook.com/apps) and add the **oEmbed Read** product (Instagram), plus **Page Public Content Access** if you want Facebook videos from Pages you don't manage.
-2. Set either `META_APP_ID` and `META_CLIENT_TOKEN` (Settings → Advanced → Client token), or a `META_ACCESS_TOKEN`, as environment variables on Vercel (and in `.env` locally).
-3. To run the live tests in CI too, add the same names as GitHub Actions repository secrets.
 
 **Twitch** works without credentials, through the preview image of its pages. For faster first requests, register an app at [dev.twitch.tv/console/apps](https://dev.twitch.tv/console/apps) (any OAuth redirect URL, e.g. `http://localhost`) and set `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET`. The API then asks Twitch's official API, and fetches and caches the access token itself.
 
