@@ -8,8 +8,7 @@ export type Provider =
   | 'rumble'
   | 'instagram'
   | 'facebook'
-  | 'twitch'
-  | 'reddit';
+  | 'twitch';
 
 export type ParsedVideo = {
   provider: Provider;
@@ -115,22 +114,6 @@ const RULES: Rule[] = [
     re: /^(?:https?:\/\/)?(?:www\.|m\.)?twitch\.tv\/videos\/(\d{6,15})(?=[/?#]|$)/i,
     video: (m) => ({ id: m[1], watchUrl: `https://www.twitch.tv/videos/${m[1]}`, viaUrl: true }),
   },
-  ...[
-    /^(?:https?:\/\/)?(?:www\.|old\.|new\.|np\.|m\.)?reddit\.com\/(?:r\/\w+\/)?comments\/([a-z0-9]{5,10})(?=[/?#]|$)/i,
-    /^(?:https?:\/\/)?redd\.it\/([a-z0-9]{5,10})\/?(?:[?#].*)?$/i,
-  ].map(
-    (re): Rule => ({
-      provider: 'reddit',
-      re,
-      video: (m) => ({ id: m[1].toLowerCase(), watchUrl: `https://redd.it/${m[1].toLowerCase()}` }),
-    })
-  ),
-  {
-    provider: 'reddit',
-    // Share links (reddit.com/r/<sub>/s/<code>): the API follows them to the post
-    re: /^(?:https?:\/\/)?(?:www\.)?reddit\.com\/r\/\w+\/s\/([A-Za-z0-9]{6,20})\/?(?:[?#].*)?$/i,
-    video: (m, value) => ({ id: m[1], watchUrl: asLink(value), viaUrl: true }),
-  },
 ];
 
 /** Parse a video link (or a bare YouTube video id) into its parts. */
@@ -215,7 +198,6 @@ export const PROVIDER_LABEL: Record<Provider, string> = {
   instagram: 'Instagram',
   facebook: 'Facebook',
   twitch: 'Twitch',
-  reddit: 'Reddit',
 };
 
 /** "YouTube, Vimeo, Imgur, …" */

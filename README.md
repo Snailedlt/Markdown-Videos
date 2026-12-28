@@ -28,8 +28,7 @@ Markdown Videos lets you embed Youtube videos into GitHub markdown with ease!
 | Rumble | `rumble.com/ID-title.html` | |
 | Instagram¹ | `instagram.com/p/…`, `/reel/…`, `/tv/…` | |
 | Facebook¹ | `facebook.com/…/videos/ID`, `/watch/?v=ID`, `/reel/ID` | |
-| Twitch¹ | `clips.twitch.tv/…`, `twitch.tv/…/clip/…`, `twitch.tv/videos/ID` | |
-| Reddit¹ | `reddit.com/r/…/comments/ID/…`, `redd.it/ID`, `reddit.com/r/…/s/…` | |
+| Twitch | `clips.twitch.tv/…`, `twitch.tv/…/clip/…`, `twitch.tv/videos/ID` | |
 
 ¹ Needs API credentials on the server (see the [API README](apps/api/README.md#supported-services)).
 

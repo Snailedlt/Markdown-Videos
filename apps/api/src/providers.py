@@ -16,8 +16,9 @@ import time
 import typing
 from dataclasses import dataclass
 from functools import lru_cache
+from html import unescape as html_unescape
 from io import BytesIO
-from urllib.parse import quote, urljoin
+from urllib.parse import quote, urljoin, urlsplit
 
 import requests
 from fastapi import HTTPException
@@ -37,8 +38,8 @@ OEMBED_HEADERS = {
 
 
 class UpstreamError(HTTPException):
-    def __init__(self, provider: "Provider", status: typing.Optional[int] = None):
-        reason = f" ({provider.name} answered {status})" if status else ""
+    def __init__(self, provider: "Provider", status: typing.Optional[int] = None, why: str = ""):
+        reason = f" ({why or f'{provider.name} answered {status}'})" if (status or why) else ""
         super().__init__(
             status_code=502,
             detail=f"Couldn't get a thumbnail from {provider.name} right now{reason}. Please try again later.",
@@ -339,7 +340,44 @@ PROVIDERS += (
     ),
 )
 
-# --- App-only OAuth tokens (Twitch, Reddit) ---------------------------------------
+# --- Page preview images -------------------------------------------------------
+# For a service with no thumbnail API: read the preview image a video page
+# declares for link previews (og:image and friends), like chat apps do when
+# they unfurl a link. We identify ourselves and don't try to get past logins
+# or captchas: a page that sends us there is reported as a refusal.
+
+PAGE_HEADERS = {**OEMBED_HEADERS, "Accept": "text/html,application/xhtml+xml"}
+_META_IMAGE = [
+    re.compile(rf'<meta[^>]+(?:property|name|itemprop)=["\']{key}["\'][^>]*content=["\']([^"\']+)', re.I)
+    for key in (r"og:image(?::secure_url)?", r"twitter:image(?::src)?", "image", "thumbnailUrl")
+] + [
+    re.compile(rf'<meta[^>]+content=["\']([^"\']+)["\'][^>]*(?:property|name|itemprop)=["\']{key}["\']', re.I)
+    for key in (r"og:image(?::secure_url)?", r"twitter:image(?::src)?", "image", "thumbnailUrl")
+]
+
+
+def page_preview_url(provider: Provider, ref: str, page_url: str, still_there: typing.Callable[[str], bool]) -> typing.Optional[str]:
+    """The URL of a video page's preview image, or None if it has none.
+
+    `still_there` gets the URL we ended up on after redirects, without its query
+    string or fragment, and says whether it is still the video's page. The query
+    is left out because login and error pages often carry the original URL in
+    it (?redirectPath=...), which would make them look like the video's page.
+    """
+    res = _get(page_url, headers=PAGE_HEADERS, allow_redirects=True)
+    _check(res, provider, ref)
+    if not still_there(urlsplit(res.url)._replace(query="", fragment="").geturl()):
+        # Redirected to a login, captcha or home page instead of the video
+        raise UpstreamError(provider, why=f"{provider.name} sent us to another page instead of the video, e.g. a login or captcha")
+    head = res.content[:1_000_000].decode(getattr(res, "encoding", None) or "utf-8", errors="replace")
+    for pattern in _META_IMAGE:
+        found = pattern.search(head)
+        if found:
+            return urljoin(res.url, html_unescape(found.group(1)).strip())
+    return None
+
+
+# --- App-only OAuth tokens (Twitch) ---------------------------------------
 
 _tokens: typing.Dict[str, typing.Tuple[str, float]] = {}
 _tokens_lock = threading.Lock()
@@ -368,10 +406,8 @@ def _app_token(provider: Provider, fetch: typing.Callable[[], requests.Response]
 # Twitch ----------------------------------------------------------------------------
 
 
-def _twitch_missing() -> typing.Optional[str]:
-    if _setting("twitch_client_id") and _setting("twitch_client_secret"):
-        return None
-    return "TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET"
+def _twitch_has_keys() -> bool:
+    return bool(_setting("twitch_client_id") and _setting("twitch_client_secret"))
 
 
 def _twitch_token(provider: Provider, refresh: bool = False) -> str:
@@ -389,7 +425,7 @@ def _twitch_token(provider: Provider, refresh: bool = False) -> str:
     )
 
 
-def _twitch(provider: Provider, ref: str) -> Image.Image:
+def _twitch_api(provider: Provider, ref: str) -> Image.Image:
     kind, _, ident = ref.partition("/")  # "clip/<slug>" or "video/<id>"
     url = f"https://api.twitch.tv/helix/{'clips' if kind == 'clip' else 'videos'}?id={quote(ident, safe='')}"
     for attempt in range(2):
@@ -409,59 +445,30 @@ def _twitch(provider: Provider, ref: str) -> Image.Image:
     return _image(provider, ref, thumbnail_url.replace("%{width}", "1280").replace("%{height}", "720"))
 
 
-# Reddit ----------------------------------------------------------------------------
-
-# Reddit asks API clients for a descriptive User-Agent
-REDDIT_USER_AGENT = "web:markdown-videos:1.0 (by /u/Snailedlt; +https://github.com/Snailedlt/Markdown-Videos)"
-
-
-def _reddit_missing() -> typing.Optional[str]:
-    if _setting("reddit_client_id") and _setting("reddit_client_secret"):
-        return None
-    return "REDDIT_CLIENT_ID and REDDIT_CLIENT_SECRET"
+# Twitch makes a page's link preview the first time someone asks for it. Until
+# it's ready, a few seconds later, and for videos that don't exist, the preview
+# image is Twitch's own logo.
+_TWITCH_PLACEHOLDERS = ("/ttv-static-metadata/", "/_404/")
+_TWITCH_PREVIEW_WAITS = (0, 1.5, 2.5)
 
 
-def _reddit_token(provider: Provider, refresh: bool = False) -> str:
-    return _app_token(
-        provider,
-        lambda: _post(
-            "https://www.reddit.com/api/v1/access_token",
-            auth=(_setting("reddit_client_id"), _setting("reddit_client_secret")),
-            data={"grant_type": "client_credentials"},
-            headers={"User-Agent": REDDIT_USER_AGENT},
-        ),
-        refresh,
-    )
+def _twitch_preview(provider: Provider, ref: str) -> Image.Image:
+    kind, _, ident = ref.partition("/")
+    page_url = f"https://clips.twitch.tv/{ident}" if kind == "clip" else f"https://www.twitch.tv/videos/{ident}"
+    for wait in _TWITCH_PREVIEW_WAITS:
+        time.sleep(wait)
+        image_url = page_preview_url(provider, ref, page_url, lambda url: url.rstrip("/") == page_url)
+        if image_url and not any(part in image_url for part in _TWITCH_PLACEHOLDERS):
+            # Past broadcasts link a 640x360 frame, which also exists in 720p
+            try:
+                return _image(provider, ref, image_url.replace("-640x360.", "-1280x720."))
+            except HTTPException:
+                return _image(provider, ref, image_url)
+    raise VideoNotFound(provider, ref)
 
 
-def _reddit(provider: Provider, ref: str) -> Image.Image:
-    post_id = ref
-    if ref.startswith("https://"):
-        # A share link (reddit.com/r/<sub>/s/<code>): follow it to the post
-        target = _get(ref, headers={"User-Agent": REDDIT_USER_AGENT}, allow_redirects=True).url
-        found = re.search(r"/comments/(?P<id>[a-z0-9]{5,10})", target, re.I)
-        if not found:
-            raise VideoNotFound(provider, ref)
-        post_id = found.group("id")
-    for attempt in range(2):
-        headers = {
-            "Authorization": f"bearer {_reddit_token(provider, refresh=attempt > 0)}",
-            "User-Agent": REDDIT_USER_AGENT,
-        }
-        res = _get(f"https://oauth.reddit.com/by_id/t3_{post_id}?raw_json=1", headers=headers)
-        if res.status_code != 401:
-            break
-    _check(res, provider, ref)
-    children = (res.json().get("data") or {}).get("children") or []
-    if not children:
-        raise VideoNotFound(provider, ref)
-    post = children[0].get("data", {})
-    images = (post.get("preview") or {}).get("images") or []
-    thumbnail_url = images[0]["source"]["url"] if images else post.get("thumbnail", "")
-    if not str(thumbnail_url).startswith("https://"):
-        # Text posts have no image ("self", "default", "nsfw" placeholders)
-        raise VideoNotFound(provider, ref)
-    return _image(provider, ref, thumbnail_url)
+def _twitch(provider: Provider, ref: str) -> Image.Image:
+    return _twitch_api(provider, ref) if _twitch_has_keys() else _twitch_preview(provider, ref)
 
 
 PROVIDERS += (
@@ -478,21 +485,6 @@ PROVIDERS += (
         ref=lambda m: f"clip/{m.group('clip')}" if m.groupdict().get("clip") else f"video/{m.group('video')}",
         # Clips and videos share one service, so Twitch goes through /url
         id_route=False,
-        missing_credentials=_twitch_missing,
-    ),
-    Provider(
-        key="reddit",
-        name="Reddit",
-        patterns=(
-            re.compile(r"^(?:https?://)?(?:www\.|old\.|new\.|np\.|m\.)?reddit\.com/(?:r/\w+/)?comments/(?P<id>[a-z0-9]{5,10})(?=[/?#]|$)", re.I),
-            re.compile(r"^(?:https?://)?redd\.it/(?P<id>[a-z0-9]{5,10})/?(?:[?#].*)?$", re.I),
-            re.compile(r"^(?:https?://)?(?:www\.)?reddit\.com/r/\w+/s/(?P<share>[A-Za-z0-9]{6,20})/?(?:[?#].*)?$", re.I),
-        ),
-        color=(255, 69, 0),
-        fetch=_reddit,
-        ref=lambda m: m.group("id").lower() if m.groupdict().get("id") else f"https://www.reddit.com{m.group(0)[m.group(0).index('/r/'):].split('?')[0]}",
-        id_pattern=r"[a-z0-9]{5,10}",
-        missing_credentials=_reddit_missing,
     ),
 )
 

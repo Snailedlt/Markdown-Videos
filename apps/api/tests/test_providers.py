@@ -385,19 +385,17 @@ def test_meta_errors(upstream, meta_credentials, status, code, expected):
     assert client.get("/instagram/C1a2B3c4D5e").status_code == expected
 
 
-# --- Twitch, Reddit (app-only OAuth; need credentials) -------------------------------
+# --- Twitch -------------------------------
 
 
 @pytest.fixture
 def oauth(upstream, monkeypatch):
-    """Twitch and Reddit credentials plus a fake token endpoint."""
+    """Twitch credentials plus a fake token endpoint."""
     from src import config
 
     for name, value in {
         "twitch_client_id": "tw-id",
         "twitch_client_secret": "tw-secret",
-        "reddit_client_id": "rd-id",
-        "reddit_client_secret": "rd-secret",
     }.items():
         monkeypatch.setattr(config.settings, name, value)
     providers._tokens.clear()
@@ -419,39 +417,18 @@ def oauth(upstream, monkeypatch):
         ("https://www.twitch.tv/some_streamer/clip/FaintLightGullWholeWheat-AbC?filter=clips", ("twitch", "clip/FaintLightGullWholeWheat-AbC")),
         ("https://clips.twitch.tv/embed?clip=FaintLightGullWholeWheat&parent=x", ("twitch", "clip/FaintLightGullWholeWheat")),
         ("https://www.twitch.tv/videos/635475444", ("twitch", "video/635475444")),
-        ("https://www.reddit.com/r/videos/comments/6rrwyj/that_small_heart_attack/", ("reddit", "6rrwyj")),
-        ("https://old.reddit.com/comments/6RRWYJ", ("reddit", "6rrwyj")),
-        ("https://redd.it/6rrwyj", ("reddit", "6rrwyj")),
-        ("https://www.reddit.com/r/videos/s/AbCdEf1234?utm=x", ("reddit", "https://www.reddit.com/r/videos/s/AbCdEf1234")),
     ],
 )
-def test_recognises_twitch_and_reddit_links(url, expected):
+def test_recognises_twitch_links(url, expected):
     provider, ref = providers.match(url)
     assert (provider.key, ref) == expected
 
 
 @pytest.mark.parametrize(
-    "url", ["https://clips.twitch.tv/embed", "https://www.twitch.tv/some_streamer", "https://www.reddit.com/r/videos/"]
+    "url", ["https://clips.twitch.tv/embed", "https://www.twitch.tv/some_streamer"]
 )
-def test_ignores_twitch_and_reddit_pages(url):
+def test_ignores_twitch_pages(url):
     assert providers.match(url) is None
-
-
-@pytest.mark.parametrize(
-    "url, needs",
-    [
-        ("https://www.twitch.tv/videos/635475444", "TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET"),
-        ("https://redd.it/6rrwyj", "REDDIT_CLIENT_ID and REDDIT_CLIENT_SECRET"),
-    ],
-)
-def test_twitch_and_reddit_say_when_they_are_not_set_up(upstream, monkeypatch, url, needs):
-    from src import config
-
-    for name in ("twitch_client_id", "twitch_client_secret", "reddit_client_id", "reddit_client_secret"):
-        monkeypatch.setattr(config.settings, name, "")
-    response = client.get("/url", params={"url": url})
-    assert response.status_code == 501
-    assert needs in response.json()["detail"]
 
 
 def test_twitch_clip_thumbnail_and_token_reuse(oauth):
@@ -492,41 +469,127 @@ def test_missing_or_processing_twitch_video_is_a_404(oauth, data):
     assert client.get("/url", params={"url": "https://www.twitch.tv/videos/635475444"}).status_code == 404
 
 
-def test_reddit_preview_image(oauth):
-    routes, calls, tokens = oauth
-    routes["https://oauth.reddit.com/by_id/t3_6rrwyj"] = FakeResponse(
-        data={"data": {"children": [{"data": {"preview": {"images": [{"source": {"url": "https://preview.redd.it/a.jpg?s=1"}}]}}}]}}
-    )
-    routes["https://preview.redd.it/"] = FakeResponse(content=jpeg((1280, 720)))
-    response = client.get("/reddit/6rrwyj")
-    assert response.status_code == 200
-    assert calls == ["https://oauth.reddit.com/by_id/t3_6rrwyj?raw_json=1", "https://preview.redd.it/a.jpg?s=1"]
-    assert tokens == ["https://www.reddit.com/api/v1/access_token"]
+def test_wrong_twitch_credentials_are_a_502(oauth, monkeypatch):
+    monkeypatch.setattr(providers, "_post", lambda url, **kw: FakeResponse(status=401))
+    providers._tokens.clear()
+    response = client.get("/url", params={"url": "https://www.twitch.tv/videos/635475444"})
+    assert response.status_code == 502
+    assert "Twitch answered 401" in response.json()["detail"]
 
 
-def test_reddit_share_links_are_followed(oauth):
-    routes, calls, _ = oauth
-    routes["https://www.reddit.com/r/videos/s/"] = FakeResponse(url="https://www.reddit.com/r/videos/comments/6rrwyj/x/")
-    routes["https://oauth.reddit.com/"] = FakeResponse(
-        data={"data": {"children": [{"data": {"thumbnail": "https://b.thumbs.redditmedia.com/t.jpg"}}]}}
-    )
-    routes["https://b.thumbs.redditmedia.com/"] = FakeResponse(content=jpeg((140, 78)))
-    assert client.get("/url", params={"url": "https://www.reddit.com/r/videos/s/AbCdEf1234"}).status_code == 200
-    assert calls[1] == "https://oauth.reddit.com/by_id/t3_6rrwyj?raw_json=1"
+TWITCH_VIDEO = "https://www.twitch.tv/videos/635475444"
+TWITCH_LOGO = "https://static-cdn.jtvnw.net/ttv-static-metadata/twitch_logo3.jpg"
+TWITCH_FRAME = "https://static-cdn.jtvnw.net/cf_vods/x/thumb/thumb0-640x360.jpg"
+
+
+def twitch_page(image, url=TWITCH_VIDEO):
+    return FakeResponse(content=f"<head><meta property='og:image' content='{image}'></head>".encode(), url=url)
+
+
+@pytest.fixture
+def no_twitch_keys(upstream, monkeypatch):
+    from src import config
+
+    monkeypatch.setattr(config.settings, "twitch_client_id", "")
+    monkeypatch.setattr(config.settings, "twitch_client_secret", "")
+    waits = []
+    monkeypatch.setattr(providers.time, "sleep", waits.append)
+    routes, calls = upstream
+    return routes, calls, waits
+
+
+def test_twitch_works_without_keys(no_twitch_keys):
+    routes, calls, _ = no_twitch_keys
+    routes[TWITCH_VIDEO] = twitch_page(TWITCH_FRAME)
+    routes["https://static-cdn.jtvnw.net/"] = FakeResponse(content=jpeg((1280, 720)))
+    assert client.get("/url", params={"url": TWITCH_VIDEO}).status_code == 200
+    assert calls == [TWITCH_VIDEO, TWITCH_FRAME.replace("640x360", "1280x720")]
+
+
+def test_twitch_clip_page_links_are_read_from_clips_twitch_tv(no_twitch_keys):
+    routes, calls, _ = no_twitch_keys
+    page = "https://clips.twitch.tv/FaintLightGullWholeWheat"
+    routes[page] = twitch_page(TWITCH_FRAME, page)
+    routes["https://static-cdn.jtvnw.net/"] = FakeResponse(content=jpeg((1280, 720)))
+    assert client.get("/url", params={"url": "https://www.twitch.tv/x/clip/FaintLightGullWholeWheat"}).status_code == 200
+    assert calls[0] == page
+
+
+def test_twitch_preview_that_is_not_ready_yet_is_asked_for_again(no_twitch_keys):
+    routes, _, waits = no_twitch_keys
+    pages = iter([twitch_page(TWITCH_LOGO), twitch_page(TWITCH_FRAME)])
+    routes[TWITCH_VIDEO] = lambda url: next(pages)
+    routes["https://static-cdn.jtvnw.net/cf_vods/"] = FakeResponse(content=jpeg((1280, 720)))
+    assert client.get("/url", params={"url": TWITCH_VIDEO}).status_code == 200
+    assert len(waits) == 2
+
+
+def test_twitch_logo_is_never_served_as_a_thumbnail(no_twitch_keys):
+    routes, calls, _ = no_twitch_keys
+    routes[TWITCH_VIDEO] = twitch_page(TWITCH_LOGO)
+    routes["https://static-cdn.jtvnw.net/"] = FakeResponse(content=jpeg((1280, 720)))
+    response = client.get("/url", params={"url": TWITCH_VIDEO})
+    assert response.status_code == 404
+    assert "cache-control" not in response.headers
+    assert TWITCH_LOGO not in calls
+
+
+# --- Page preview images ---------------------------------------------------------
+
+EXAMPLE = providers.Provider(key="example", name="Example", patterns=(), color=(0, 0, 0), fetch=lambda p, r: None)
+VIDEO_PAGE = "https://video.example.test/watch/abc123"
+PAGE = """<html><head><title>x</title>
+<meta property="og:title" content="A video">
+<meta property="og:image" content="https://img.example.test/covers/abc123.jpg?a=1&amp;b=2">
+</head><body></body></html>"""
+
+
+def preview():
+    return providers.page_preview_url(EXAMPLE, "abc123", VIDEO_PAGE, lambda url: url.endswith("/watch/abc123"))
+
+
+def test_reads_the_pages_preview_image(upstream):
+    routes, _ = upstream
+    routes[VIDEO_PAGE] = FakeResponse(content=PAGE.encode(), url=VIDEO_PAGE)
+    # HTML entities in the content attribute are decoded
+    assert preview() == "https://img.example.test/covers/abc123.jpg?a=1&b=2"
 
 
 @pytest.mark.parametrize(
-    "children", [[], [{"data": {"thumbnail": "self"}}], [{"data": {"thumbnail": "nsfw"}}]]
+    "tag",
+    [
+        '<meta content="//img.example.test/a.jpg" property="og:image">',  # attribute order, protocol-relative
+        '<meta name="twitter:image" content="/a.jpg">',  # relative to the page
+        '<meta itemprop="image" content="https://img.example.test/a.jpg">',
+    ],
 )
-def test_reddit_posts_without_an_image_are_a_404(oauth, children):
-    routes, _, _ = oauth
-    routes["https://oauth.reddit.com/"] = FakeResponse(data={"data": {"children": children}})
-    assert client.get("/reddit/6rrwyj").status_code == 404
+def test_preview_image_variants(upstream, tag):
+    routes, _ = upstream
+    routes[VIDEO_PAGE] = FakeResponse(content=f"<head>{tag}</head>".encode(), url=VIDEO_PAGE)
+    assert preview() in ("https://img.example.test/a.jpg", "https://video.example.test/a.jpg")
 
 
-def test_wrong_credentials_are_a_502(upstream, oauth, monkeypatch):
-    monkeypatch.setattr(providers, "_post", lambda url, **kw: FakeResponse(status=401))
-    providers._tokens.clear()
-    response = client.get("/reddit/6rrwyj")
-    assert response.status_code == 502
-    assert "Reddit answered 401" in response.json()["detail"]
+def test_page_without_a_preview_image(upstream):
+    routes, _ = upstream
+    routes[VIDEO_PAGE] = FakeResponse(content=b"<html><head></head></html>", url=VIDEO_PAGE)
+    assert preview() is None
+
+
+@pytest.mark.parametrize(
+    "landed_on",
+    [
+        "https://video.example.test/login",
+        # Login and error pages often carry the original URL in the query
+        # string. That must not count as still being on the video's page.
+        "https://video.example.test/404?redirectPath=https%3A%2F%2Fvideo.example.test%2Fwatch%2Fabc123",
+        "https://video.example.test/login?redirectPath=https://video.example.test/watch/abc123",
+    ],
+)
+def test_redirect_away_from_the_video_is_a_refusal(upstream, landed_on):
+    routes, calls = upstream
+    # The page we're sent to has a preview image too (usually the site's logo)
+    routes[VIDEO_PAGE] = FakeResponse(content=PAGE.encode(), url=landed_on)
+    with pytest.raises(providers.UpstreamError) as refused:
+        preview()
+    assert "sent us to another page instead of the video" in refused.value.detail
+    assert len(calls) == 1  # the logo is never downloaded
