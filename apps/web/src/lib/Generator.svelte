@@ -477,6 +477,10 @@
     background: color-mix(in srgb, #0f90fa 15%, transparent);
     color: #0b7ad6;
   }
+  .detected.facebook {
+    background: color-mix(in srgb, #1877f2 15%, transparent);
+    color: #1466d1;
+  }
   .detected.vimeo {
     background: color-mix(in srgb, #1ab7ea 18%, transparent);
     color: #1590bb;

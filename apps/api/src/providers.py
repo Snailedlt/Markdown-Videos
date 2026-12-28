@@ -14,8 +14,9 @@ import re
 import typing
 from dataclasses import dataclass
 from functools import lru_cache
+from html import unescape as html_unescape
 from io import BytesIO
-from urllib.parse import quote, urljoin
+from urllib.parse import quote, urljoin, urlsplit
 
 import requests
 from fastapi import HTTPException
@@ -35,8 +36,8 @@ OEMBED_HEADERS = {
 
 
 class UpstreamError(HTTPException):
-    def __init__(self, provider: "Provider", status: typing.Optional[int] = None):
-        reason = f" ({provider.name} answered {status})" if status else ""
+    def __init__(self, provider: "Provider", status: typing.Optional[int] = None, why: str = ""):
+        reason = f" ({why or f'{provider.name} answered {status}'})" if (status or why) else ""
         super().__init__(
             status_code=502,
             detail=f"Couldn't get a thumbnail from {provider.name} right now{reason}. Please try again later.",
@@ -209,6 +210,75 @@ PROVIDERS += (
         color=(15, 144, 250),
         fetch=_streamable,
         id_pattern=r"[a-z0-9]{3,10}",
+    ),
+)
+
+# --- Page preview images -------------------------------------------------------
+# For a service with no thumbnail API: read the preview image a video page
+# declares for link previews (og:image and friends), like chat apps do when
+# they unfurl a link. We identify ourselves and don't try to get past logins
+# or captchas: a page that sends us there is reported as a refusal.
+
+PAGE_HEADERS = {**OEMBED_HEADERS, "Accept": "text/html,application/xhtml+xml"}
+_META_IMAGE = [
+    re.compile(rf'<meta[^>]+(?:property|name|itemprop)=["\']{key}["\'][^>]*content=["\']([^"\']+)', re.I)
+    for key in (r"og:image(?::secure_url)?", r"twitter:image(?::src)?", "image", "thumbnailUrl")
+] + [
+    re.compile(rf'<meta[^>]+content=["\']([^"\']+)["\'][^>]*(?:property|name|itemprop)=["\']{key}["\']', re.I)
+    for key in (r"og:image(?::secure_url)?", r"twitter:image(?::src)?", "image", "thumbnailUrl")
+]
+
+
+def page_preview_url(provider: Provider, ref: str, page_url: str, still_there: typing.Callable[[str], bool]) -> typing.Optional[str]:
+    """The URL of a video page's preview image, or None if it has none.
+
+    `still_there` gets the URL we ended up on after redirects, without its query
+    string or fragment, and says whether it is still the video's page. The query
+    is left out because login and error pages often carry the original URL in
+    it (?redirectPath=...), which would make them look like the video's page.
+    """
+    res = _get(page_url, headers=PAGE_HEADERS, allow_redirects=True)
+    _check(res, provider, ref)
+    if not still_there(urlsplit(res.url)._replace(query="", fragment="").geturl()):
+        # Redirected to a login, captcha or home page instead of the video
+        raise UpstreamError(provider, why=f"{provider.name} sent us to another page instead of the video, e.g. a login or captcha")
+    head = res.content[:1_000_000].decode(getattr(res, "encoding", None) or "utf-8", errors="replace")
+    for pattern in _META_IMAGE:
+        found = pattern.search(head)
+        if found:
+            return urljoin(res.url, html_unescape(found.group(1)).strip())
+    return None
+
+
+# --- Facebook ----------------------------------------------------------------------
+
+
+def _facebook(provider: Provider, video_id: str) -> Image.Image:
+    # Meta's API needs extra permissions for other people's videos, and its
+    # oEmbed has no thumbnail. /watch/?v= accepts every kind of video and reel;
+    # Facebook redirects it to /<page>/videos/<id>/, or stays there if the
+    # video doesn't exist or isn't public (a page without a preview image).
+    image_url = page_preview_url(
+        provider,
+        video_id,
+        f"https://www.facebook.com/watch/?v={video_id}",
+        lambda url: url.rstrip("/").endswith((f"/{video_id}", "/watch")),
+    )
+    if not image_url:
+        raise VideoNotFound(provider, video_id)
+    return _image(provider, video_id, image_url)
+
+
+PROVIDERS += (
+    Provider(
+        key="facebook",
+        name="Facebook",
+        patterns=(
+            re.compile(r"^(?:https?://)?(?:www\.|m\.|web\.)?facebook\.com/(?:[\w.-]+/videos/(?:[\w.-]+/)?|watch/?\?(?:[^#]*&)?v=|reel/|video\.php\?(?:[^#]*&)?v=)(?P<id>\d{8,20})(?=[/?#&]|$)", re.I),
+        ),
+        color=(24, 119, 242),
+        fetch=_facebook,
+        id_pattern=r"\d{8,20}",
     ),
 )
 

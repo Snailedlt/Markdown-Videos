@@ -270,3 +270,116 @@ def test_streamable_thumbnail_with_protocol_relative_url(upstream):
 )
 def test_malformed_ids_are_rejected(path):
     assert client.get(path).status_code == 422
+
+
+# --- Page preview images ---------------------------------------------------------
+
+EXAMPLE = providers.Provider(key="example", name="Example", patterns=(), color=(0, 0, 0), fetch=lambda p, r: None)
+VIDEO_PAGE = "https://video.example.test/watch/abc123"
+PAGE = """<html><head><title>x</title>
+<meta property="og:title" content="A video">
+<meta property="og:image" content="https://img.example.test/covers/abc123.jpg?a=1&amp;b=2">
+</head><body></body></html>"""
+
+
+def preview():
+    return providers.page_preview_url(EXAMPLE, "abc123", VIDEO_PAGE, lambda url: url.endswith("/watch/abc123"))
+
+
+def test_reads_the_pages_preview_image(upstream):
+    routes, _ = upstream
+    routes[VIDEO_PAGE] = FakeResponse(content=PAGE.encode(), url=VIDEO_PAGE)
+    # HTML entities in the content attribute are decoded
+    assert preview() == "https://img.example.test/covers/abc123.jpg?a=1&b=2"
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [
+        '<meta content="//img.example.test/a.jpg" property="og:image">',  # attribute order, protocol-relative
+        '<meta name="twitter:image" content="/a.jpg">',  # relative to the page
+        '<meta itemprop="image" content="https://img.example.test/a.jpg">',
+    ],
+)
+def test_preview_image_variants(upstream, tag):
+    routes, _ = upstream
+    routes[VIDEO_PAGE] = FakeResponse(content=f"<head>{tag}</head>".encode(), url=VIDEO_PAGE)
+    assert preview() in ("https://img.example.test/a.jpg", "https://video.example.test/a.jpg")
+
+
+def test_page_without_a_preview_image(upstream):
+    routes, _ = upstream
+    routes[VIDEO_PAGE] = FakeResponse(content=b"<html><head></head></html>", url=VIDEO_PAGE)
+    assert preview() is None
+
+
+@pytest.mark.parametrize(
+    "landed_on",
+    [
+        "https://video.example.test/login",
+        # Login and error pages often carry the original URL in the query
+        # string. That must not count as still being on the video's page.
+        "https://video.example.test/404?redirectPath=https%3A%2F%2Fvideo.example.test%2Fwatch%2Fabc123",
+        "https://video.example.test/login?redirectPath=https://video.example.test/watch/abc123",
+    ],
+)
+def test_redirect_away_from_the_video_is_a_refusal(upstream, landed_on):
+    routes, calls = upstream
+    # The page we're sent to has a preview image too (usually the site's logo)
+    routes[VIDEO_PAGE] = FakeResponse(content=PAGE.encode(), url=landed_on)
+    with pytest.raises(providers.UpstreamError) as refused:
+        preview()
+    assert "sent us to another page instead of the video" in refused.value.detail
+    assert len(calls) == 1  # the logo is never downloaded
+
+
+# --- Facebook ----------------------------------------------------------------------
+
+FACEBOOK_WATCH = "https://www.facebook.com/watch/?v=10155529876156509"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.facebook.com/cnn/videos/10155529876156509/",
+        "https://www.facebook.com/cnn/videos/some-title/10155529876156509/?ref=share",
+        "https://www.facebook.com/watch/?v=10155529876156509",
+        "https://m.facebook.com/watch?ref=x&v=10155529876156509",
+        "https://www.facebook.com/reel/10155529876156509",
+        "https://www.facebook.com/video.php?v=10155529876156509",
+    ],
+)
+def test_recognises_facebook_links(url):
+    provider, ref = providers.match(url)
+    assert (provider.key, ref) == ("facebook", "10155529876156509")
+
+
+@pytest.mark.parametrize("url", ["https://www.facebook.com/cnn", "https://www.facebook.com/watch/"])
+def test_ignores_facebook_pages(url):
+    assert providers.match(url) is None
+
+
+def test_facebook_thumbnail_from_the_page_preview(upstream):
+    routes, calls = upstream
+    page = b'<head><meta property="og:image" content="https://scontent.xx.fbcdn.net/a.jpg?x=1&amp;y=2" /></head>'
+    routes[FACEBOOK_WATCH] = FakeResponse(content=page, url="https://www.facebook.com/cnn/videos/10155529876156509/")
+    routes["https://scontent.xx.fbcdn.net/"] = FakeResponse(content=jpeg((1080, 1080)))
+    response = client.get("/facebook/10155529876156509")
+    assert response.status_code == 200
+    assert calls == [FACEBOOK_WATCH, "https://scontent.xx.fbcdn.net/a.jpg?x=1&y=2"]
+
+
+def test_missing_facebook_video_is_a_404(upstream):
+    routes, _ = upstream
+    routes[FACEBOOK_WATCH] = FakeResponse(content=b"<head></head>", url=FACEBOOK_WATCH)
+    assert client.get("/facebook/10155529876156509").status_code == 404
+
+
+def test_facebook_login_page_is_a_502(upstream):
+    routes, calls = upstream
+    routes[FACEBOOK_WATCH] = FakeResponse(
+        content=PAGE.encode(), url="https://www.facebook.com/login/?next=https%3A%2F%2Fwww.facebook.com%2Fwatch%2F"
+    )
+    response = client.get("/facebook/10155529876156509")
+    assert response.status_code == 502
+    assert len(calls) == 1

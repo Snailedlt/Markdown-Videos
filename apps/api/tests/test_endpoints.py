@@ -197,14 +197,15 @@ def test_imgur_missing_video_live():
     assert response.status_code == 404, response.text
 
 
-# Live checks for Loom, Dailymotion and Streamable, using the example videos
-# from each service's own developer documentation.
+# Live checks using the example videos from each service's own developer
+# documentation (Facebook: from yt-dlp's extractor tests).
 @pytest.mark.parametrize(
     "path",
     [
         "/loom/0281766fa2d04bb788eaf19e65135184",
         "/dailymotion/x7tgad0",
         "/streamable/moo",
+        "/facebook/10155529876156509",
     ],
 )
 def test_more_services_live(path):

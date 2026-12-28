@@ -56,6 +56,7 @@
 | Loom | `/loom/{video_id}` | The 32-character ID from `loom.com/share/…` |
 | Dailymotion | `/dailymotion/{video_id}` | IDs start with `x` (`dailymotion.com/video/x7tgad0`, `dai.ly/x7tgad0`) |
 | Streamable | `/streamable/{video_id}` | `streamable.com/ID` |
+| Facebook | `/facebook/{video_id}` | Public videos and reels. Short share links (`fb.watch`, `/share/…`) don't contain the ID |
 
 Every service also works through `/url?url={link}`. Thumbnails from the newer services (everything except YouTube and Vimeo) keep their shape: frames with a different aspect ratio, such as vertical videos, sit on a blurred copy of themselves instead of being stretched.
 
