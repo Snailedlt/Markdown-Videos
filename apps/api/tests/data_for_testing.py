@@ -312,15 +312,32 @@ active_youtube_array_url_formats = [
     ("https://music.youtube.com/watch?v=dQw4w9WgXcQ&si=Xb3k9-AbCdEfGhIj", "dQw4w9WgXcQ"),
 ]
 
+# Pure parsing checks, no network: (url, video ID, hash of an unlisted video)
+vimeo_url_parsing = [
+    ("https://vimeo.com/392479337/a52724358e", "392479337", "a52724358e"),
+    # A hash that starts with digits must not be taken for the video ID
+    ("https://vimeo.com/581039021/9603038895", "581039021", "9603038895"),
+    ("https://vimeo.com/581039021/9603038895?share=copy", "581039021", "9603038895"),
+    ("https://player.vimeo.com/video/392479337?h=a52724358e&title=0", "392479337", "a52724358e"),
+    ("https://vimeo.com/76979871", "76979871", None),
+    ("https://vimeo.com/76979871#t=1234567", "76979871", None),
+    ("https://vimeo.com/channels/staffpicks/76979871", "76979871", None),
+    ("https://vimeo.com/showcase/7322948/video/436158188", "436158188", None),
+    # Pages that aren't a single video
+    ("https://vimeo.com/showcase/11111111", None, None),
+    ("https://vimeo.com/user1234567", None, None),
+    ("https://vimeo.com/123456789012", None, None),
+]
+
 active_vimeo_array_url_formats = [
-    ("https://vimeo.com/375468729", "375468729"),
-    ("http://vimeo.com/375468729", "375468729"),
-    ("https://www.vimeo.com/375468729", "375468729"),
-    ("http://www.vimeo.com/375468729", "375468729"),
-    ("https://vimeo.com/groups/motion/videos/849951172", "849951172"),
-    ("http://vimeo.com/groups/motion/videos/849951172", "849951172"),
-    ("https://vimeo.com/375468729?param=test", "375468729"),
-    ("http://vimeo.com/375468729?param=test", "375468729"),
+    ("https://vimeo.com/76979871", "76979871"),
+    ("http://vimeo.com/76979871", "76979871"),
+    ("https://www.vimeo.com/76979871", "76979871"),
+    ("http://www.vimeo.com/76979871", "76979871"),
+    ("https://vimeo.com/groups/motion/videos/22439234", "22439234"),
+    ("http://vimeo.com/groups/motion/videos/22439234", "22439234"),
+    ("https://vimeo.com/76979871?param=test", "76979871"),
+    ("http://vimeo.com/76979871?param=test", "76979871"),
     ("https://vimeo.com/showcase/7322948/video/436158188", "436158188"),
     ("http://vimeo.com/showcase/7322948/video/436158188", "436158188"),
     ("http://vimeo.com/6701902", "6701902"),
